@@ -90,7 +90,7 @@ debian-version: $version
 source: $pool/linux_${version}.dsc
 config: linux-image-${stock_release} ${version}, CONFIG_ARM64_VA_BITS_48=y
 INFO
-tar -C "$out/stage" -czf "$out/rpi-kernel-va48.tar.gz" boot usr
+tar -C "$out/stage" --owner=0 --group=0 --numeric-owner -czf "$out/rpi-kernel-va48.tar.gz" boot usr
 (cd "$out" && sha256sum rpi-kernel-va48.tar.gz > rpi-kernel-va48.tar.gz.sha256)
 echo "$release" > "$out/kernelrelease"
 echo "::endgroup::"
