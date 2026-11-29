@@ -45,14 +45,15 @@ their binary package `linux-image-<version>+rpt-rpi-v8`, changes only the VA bit
 Debian-only certificate paths), and builds `Image` and the modules. The build log shows the
 config diff against stock.
 
-GitHub Actions builds it on a native arm64 runner
+GitHub Actions builds it on a native arm64 runner, inside `debian:bookworm` so the toolchain
+(gcc-12, binutils 2.40) is the one Raspberry Pi builds its kernel packages with
 ([`.github/workflows/build.yml`](.github/workflows/build.yml)).
 
 ## CI
 
 A build takes long on a 4-core runner, so each distinct build runs once. Its key
 ([`scripts/build-key.sh`](scripts/build-key.sh)) hashes what decides the output: the kernel
-version, `scripts/build.sh` and the runner image.
+version, `scripts/build.sh` and the build image.
 
 | Event | What runs |
 |---|---|

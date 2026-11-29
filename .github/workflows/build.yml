@@ -37,7 +37,10 @@ concurrency:
   group: build-${{ github.ref }}-${{ inputs.version }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
-  RUNNER_IMAGE: ubuntu-24.04-arm
+  # The build runs in Raspberry Pi OS's own base: Debian bookworm, gcc-12 and
+  # binutils 2.40, the toolchain its kernel packages are built with. Part of
+  # the build key.
+  BUILD_IMAGE: debian:bookworm
 jobs:
   build:
     # Native arm64: no cross compiler, and the same architecture as the Pis.
@@ -98,13 +101,6 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           echo "version $v tag $tag key $key: build $build reuse $reuse release $release"
 
-      - name: Build dependencies
-        if: steps.plan.outputs.build == 'true'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential bc bison flex libssl-dev \
-            libelf-dev dwarves cpio kmod dpkg-dev xz-utils zstd rsync python3 quilt ccache
-
       # One cache per run, restored from the same key's newest or, for a new
       # key, the newest of any: a new kernel version still shares most
       # object files.
@@ -113,26 +109,28 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .ccache
-          key: ccache-${{ env.RUNNER_IMAGE }}-${{ steps.plan.outputs.key }}-${{ github.run_id }}
+          key: ccache-${{ env.BUILD_IMAGE }}-${{ steps.plan.outputs.key }}-${{ github.run_id }}
           restore-keys: |
-            ccache-${{ env.RUNNER_IMAGE }}-${{ steps.plan.outputs.key }}-
-            ccache-${{ env.RUNNER_IMAGE }}-
+            ccache-${{ env.BUILD_IMAGE }}-${{ steps.plan.outputs.key }}-
+            ccache-${{ env.BUILD_IMAGE }}-
 
       - name: Build
         if: steps.plan.outputs.build == 'true'
-        env:
-          CC: ccache gcc
-          CCACHE_DIR: ${{ github.workspace }}/.ccache
-          # Paths under work/ hash relative, so another checkout still hits.
-          CCACHE_BASEDIR: ${{ github.workspace }}/work
-          CCACHE_COMPRESS: "1"
-          CCACHE_MAXSIZE: 3G
-          CCACHE_SLOPPINESS: time_macros
         run: |
-          ccache -z
-          scripts/build.sh "${{ steps.plan.outputs.version }}"
+          mkdir -p .ccache
+          docker run --rm -v "$PWD:/w" -w /w \
+            -e CC="ccache gcc" -e CCACHE_DIR=/w/.ccache -e CCACHE_BASEDIR=/w/work \
+            -e CCACHE_COMPRESS=1 -e CCACHE_MAXSIZE=3G -e CCACHE_SLOPPINESS=time_macros \
+            "$BUILD_IMAGE" bash -euc '
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+                build-essential bc bison flex libssl-dev libelf-dev dwarves cpio kmod dpkg-dev \
+                xz-utils zstd rsync python3 quilt ccache curl ca-certificates >/dev/null
+              ccache -z
+              scripts/build.sh "${{ steps.plan.outputs.version }}"
+              echo "## ccache"; ccache -s
+              chown -R "'"$(id -u):$(id -g)"'" out work .ccache'
           echo "${{ steps.plan.outputs.key }}" > out/build-key
-          { echo '```'; ccache -s; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Save ccache
         if: always() && steps.plan.outputs.build == 'true'
