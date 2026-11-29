@@ -5,21 +5,27 @@
 #
 #   scripts/build.sh <debian-version>     e.g. 6.12.115-1+rpt1
 #
-# Output in out/: rpi-kernel-<kernelrelease>.tar.zst and its .sha256, with
+# Output in out/: rpi-kernel-va48.tar.zst and its .sha256 (the same names in
+# every release; the tag says which version), with
 #   boot/kernel8-va48.img          the kernel (arm64 Image)
 #   boot/config-<kernelrelease>    the config it was built with
 #   boot/System.map-<kernelrelease>
 #   usr/lib/modules/<kernelrelease>/  the modules (stripped; usr/, since
 #                                  /lib is a symlink to it on Debian)
-# where <kernelrelease> is the stock one plus -va48, e.g.
-# 6.12.115+rpt-rpi-v8-va48, so it installs next to the stock kernel.
+# where <kernelrelease> carries the whole Debian version and ends in -va48,
+# e.g. 6.12.115-1.rpt1-rpi-v8-va48: it installs next to the stock kernel
+# (6.12.115+rpt-rpi-v8), and a rebuild of the same upstream version
+# (-2+rpt1) gets its own module directory instead of replacing the running
+# kernel's. Tools that read the flavour from the last dash (Debian's, and
+# homelab's reboot check) see "va48".
 set -euo pipefail
 
 version=${1:?usage: build.sh <debian-version, e.g. 6.12.115-1+rpt1>}
 upstream=${version%%-*}                  # 6.12.115
 flavour=rpi-v8
 stock_release="${upstream}+rpt-${flavour}"
-localversion="+rpt-${flavour}-va48"
+revision=${version#*-}                   # 1+rpt1
+localversion="-${revision//+/.}-${flavour}-va48"   # -1.rpt1-rpi-v8-va48
 pool=${POOL:-http://archive.raspberrypi.com/debian/pool/main/l/linux}
 root=$(pwd)
 work="$root/work"
@@ -78,8 +84,8 @@ debian-version: $version
 source: $pool/linux_${version}.dsc
 config: linux-image-${stock_release} ${version}, CONFIG_ARM64_VA_BITS_48=y
 INFO
-tar -C "$out/stage" --zstd -cf "$out/rpi-kernel-$release.tar.zst" boot usr
-(cd "$out" && sha256sum "rpi-kernel-$release.tar.zst" > "rpi-kernel-$release.tar.zst.sha256")
+tar -C "$out/stage" --zstd -cf "$out/rpi-kernel-va48.tar.zst" boot usr
+(cd "$out" && sha256sum rpi-kernel-va48.tar.zst > rpi-kernel-va48.tar.zst.sha256)
 echo "$release" > "$out/kernelrelease"
 echo "::endgroup::"
 ls -la "$out"
