@@ -1,0 +1,52 @@
+# rpi-kernel
+
+Raspberry Pi OS's `rpi-v8` kernel (Pi 4, CM4, Pi 400, Pi 3), rebuilt with one change:
+48-bit virtual addresses (`CONFIG_ARM64_VA_BITS_48`) instead of 39.
+
+## Why
+
+The stock `rpi-v8` kernel gives a process a 39-bit (512 GiB) address space. Google's tcmalloc
+assumes 48 bits and reserves address ranges above that, so everything built with it aborts at
+start on a Pi 4 or CM4:
+
+```text
+MmapAligned() failed - unable to allocate with tag (hint=0xf9fc0000000, size=1073741824, ...)
+Note: the allocation may have failed because TCMalloc assumes a 48-bit virtual address space size
+```
+
+Envoy is the prominent case: Envoy Gateway's data plane and Cilium's L7 proxy (cilium-envoy,
+[cilium/proxy#1027](https://github.com/cilium/proxy/issues/1027)). The Pi 5 kernel
+(`rpi-2712`) already has 47 bits and runs them.
+
+## What a release contains
+
+`rpi-kernel-<kernelrelease>.tar.zst`, with `<kernelrelease>` the stock one plus `-va48`
+(`6.12.115+rpt-rpi-v8-va48`), so it installs next to the stock kernel:
+
+| Path | What |
+|---|---|
+| `boot/kernel8-va48.img` | the kernel; copy to `/boot/firmware/` and set `kernel=kernel8-va48.img` in `config.txt` |
+| `boot/config-<kernelrelease>`, `boot/System.map-<kernelrelease>` | its config and symbols |
+| `boot/BUILD-INFO` | versions and source |
+| `usr/lib/modules/<kernelrelease>/` | the modules (`/lib` is a symlink to `usr/lib` on bookworm) |
+
+Never extract the tarball into `/` directly. Unpack it somewhere else and copy the two paths.
+The device trees and overlays stay the stock ones that `raspi-firmware` installs for the same
+kernel version. The kernel needs no initramfs to mount an SD, eMMC or NVMe root by `PARTUUID`.
+
+## How it's built
+
+[`scripts/build.sh`](scripts/build.sh) takes Raspberry Pi's own Debian source package
+(`linux_<version>.dsc` from `archive.raspberrypi.com`, with its patches), the config from
+their binary package `linux-image-<version>+rpt-rpi-v8`, changes only the VA bits (and the
+Debian-only certificate paths), and builds `Image` and the modules. The build log shows the
+config diff against stock.
+
+GitHub Actions builds it on a native arm64 runner
+([`.github/workflows/build.yml`](.github/workflows/build.yml)). A daily run checks
+[`scripts/latest.sh`](scripts/latest.sh) for a new kernel in the archive and releases it.
+
+## Licence
+
+The kernel is GPL-2.0, built from the unmodified source named in each release. The scripts here
+are MIT.

@@ -1,0 +1,77 @@
+# Builds the newest rpi-v8 kernel with 48-bit virtual addresses and publishes
+# it as a release, once per Debian version.
+#
+# - schedule: daily; builds and releases only a version without a release.
+# - workflow_dispatch: a given version (or the newest), released; an existing
+#   release of it is replaced.
+# - push / pull_request: builds the newest version to test the scripts, no
+#   release.
+name: build
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Debian version, e.g. 6.12.115-1+rpt1 (empty: the newest in the archive)"
+        required: false
+  push:
+    branches: [main]
+    paths: [scripts/**, .github/workflows/build.yml]
+  pull_request:
+permissions:
+  contents: write
+concurrency:
+  group: build-${{ github.ref }}-${{ inputs.version }}
+  cancel-in-progress: false
+jobs:
+  build:
+    # Native arm64: no cross compiler, and the same architecture as the Pis.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        id: v
+        run: |
+          v="${{ inputs.version }}"
+          [ -n "$v" ] || v=$(scripts/latest.sh)
+          # Git tags can't carry the Debian version's '+' everywhere it's used:
+          # 6.12.115-1+rpt1 -> v6.12.115-1-rpt1.
+          tag="v$(printf '%s' "$v" | tr '+' '-')"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          release=false
+          case "${{ github.event_name }}" in
+            workflow_dispatch) release=true ;;
+            schedule) gh release view "$tag" >/dev/null 2>&1 || release=true ;;
+          esac
+          build=true
+          [ "${{ github.event_name }}" = schedule ] && [ "$release" = false ] && build=false
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "version $v, tag $tag, build $build, release $release"
+      - name: Build dependencies
+        if: steps.v.outputs.build == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential bc bison flex libssl-dev \
+            libelf-dev dwarves cpio kmod dpkg-dev xz-utils zstd rsync python3 quilt
+      - name: Build
+        if: steps.v.outputs.build == 'true'
+        run: scripts/build.sh "${{ steps.v.outputs.version }}"
+      - name: Release
+        if: steps.v.outputs.release == 'true'
+        run: |
+          rel=$(cat out/kernelrelease)
+          notes=$(printf 'Raspberry Pi OS kernel `%s` (Debian `%s`), the stock `rpi-v8` config with `CONFIG_ARM64_VA_BITS_48=y`.\n\n```\n%s\n```\n\nSource: Raspberry Pi'"'"'s Debian source package, [linux_%s.dsc](http://archive.raspberrypi.com/debian/pool/main/l/linux/linux_%s.dsc), unchanged.' \
+            "$rel" "${{ steps.v.outputs.version }}" "$(cat out/stage/boot/BUILD-INFO)" "${{ steps.v.outputs.version }}" "${{ steps.v.outputs.version }}")
+          if gh release view "${{ steps.v.outputs.tag }}" >/dev/null 2>&1; then
+            gh release upload "${{ steps.v.outputs.tag }}" out/*.tar.zst out/*.sha256 --clobber
+            gh release edit "${{ steps.v.outputs.tag }}" --notes "$notes"
+          else
+            gh release create "${{ steps.v.outputs.tag }}" out/*.tar.zst out/*.sha256 \
+              --title "${{ steps.v.outputs.version }} (va48)" --notes "$notes"
+          fi
