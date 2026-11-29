@@ -37,6 +37,18 @@ Never extract the tarball into `/` directly. Unpack it somewhere else and copy t
 The device trees and overlays stay the stock ones that `raspi-firmware` installs for the same
 kernel version. The kernel needs no initramfs to mount an SD, eMMC or NVMe root by `PARTUUID`.
 
+## Build it yourself
+
+Everything is a [mise](https://mise.jdx.dev) task, and CI runs the same tasks:
+
+| Task | What |
+|---|---|
+| `mise run build [version]` | build in `debian:bookworm` via Docker into `out/`, with ccache in `.ccache/`; needs an arm64 host (Apple Silicon, arm64 Linux) |
+| `mise run version`, `mise run latest` | the version `kernel-version` names, the newest in the archive |
+| `mise run build-key [version]` | the build key CI uses to build each input once |
+| `mise run lint` | shellcheck and actionlint |
+| `mise run plan <event>`, `mise run release` | CI's decision step and release (need `gh`) |
+
 ## How it's built
 
 [`scripts/build.sh`](scripts/build.sh) takes Raspberry Pi's own Debian source package
@@ -66,9 +78,10 @@ builds: a PR reuses its own across re-runs and rebases, and every PR can restore
 cache `main` saved. GitHub scopes a PR's cache to that PR, so a new PR starts from `main`'s,
 which exists only once `main` itself has built.
 
-`mise run lint` (shellcheck on `scripts/`, actionlint with shellcheck on every workflow `run:`
-block) runs on every PR and push ([`.github/workflows/lint.yml`](.github/workflows/lint.yml)),
-with the versions pinned in [`mise.toml`](mise.toml).
+CI runs only `mise run` tasks, apart from GitHub's cache and artifact actions. `mise run lint`
+(shellcheck on `scripts/`, actionlint with shellcheck on every workflow `run:` block) runs on
+every PR and push ([`.github/workflows/lint.yml`](.github/workflows/lint.yml)); tool versions
+are pinned in [`mise.toml`](mise.toml).
 
 ## Staying current
 
