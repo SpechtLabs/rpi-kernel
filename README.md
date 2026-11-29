@@ -20,7 +20,7 @@ Envoy is the prominent case: Envoy Gateway's data plane and Cilium's L7 proxy (c
 
 ## What a release contains
 
-`rpi-kernel-va48.tar.zst` and its `.sha256`, the same names in every release (the tag names
+`rpi-kernel-va48.tar.gz` and its `.sha256`, the same names in every release (the tag names
 the version, `v6.12.115-1-rpt1` for Debian `6.12.115-1+rpt1`). Its `<kernelrelease>` carries
 the whole Debian version and ends in `-va48` (`6.12.115-1.rpt1-rpi-v8-va48`): it installs next
 to the stock kernel (`6.12.115+rpt-rpi-v8`), and a rebuild of the same upstream version gets

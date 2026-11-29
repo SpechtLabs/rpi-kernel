@@ -5,7 +5,7 @@
 #
 #   scripts/build.sh <debian-version>     e.g. 6.12.115-1+rpt1
 #
-# Output in out/: rpi-kernel-va48.tar.zst and its .sha256 (the same names in
+# Output in out/: rpi-kernel-va48.tar.gz and its .sha256 (the same names in
 # every release; the tag says which version), with
 #   boot/kernel8-va48.img          the kernel (arm64 Image)
 #   boot/config-<kernelrelease>    the config it was built with
@@ -84,8 +84,8 @@ debian-version: $version
 source: $pool/linux_${version}.dsc
 config: linux-image-${stock_release} ${version}, CONFIG_ARM64_VA_BITS_48=y
 INFO
-tar -C "$out/stage" --zstd -cf "$out/rpi-kernel-va48.tar.zst" boot usr
-(cd "$out" && sha256sum rpi-kernel-va48.tar.zst > rpi-kernel-va48.tar.zst.sha256)
+tar -C "$out/stage" -czf "$out/rpi-kernel-va48.tar.gz" boot usr
+(cd "$out" && sha256sum rpi-kernel-va48.tar.gz > rpi-kernel-va48.tar.gz.sha256)
 echo "$release" > "$out/kernelrelease"
 echo "::endgroup::"
 ls -la "$out"
