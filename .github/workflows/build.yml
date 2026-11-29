@@ -70,6 +70,7 @@ jobs:
           restore-keys: |
             ccache-${{ env.BUILD_IMAGE }}-${{ steps.plan.outputs.key }}-
             ccache-${{ env.BUILD_IMAGE }}-
+            ccache-
 
       - name: Build
         if: steps.plan.outputs.build == 'true'
