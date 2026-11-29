@@ -65,11 +65,17 @@ grep -qx 'CONFIG_ARM64_VA_BITS=48' .config || { echo "VA_BITS isn't 48 after old
 diff <(grep -E '^CONFIG_' "../stock/boot/config-${stock_release}" | sort) <(grep -E '^CONFIG_' .config | sort) || true
 echo "::endgroup::"
 
-release=$(make -s LOCALVERSION="$localversion" kernelrelease)
+release=$(make -s CC="${CC:-gcc}" LOCALVERSION="$localversion" kernelrelease)
 echo "kernelrelease: $release"
 
 echo "::group::build"
-make -j"$(nproc)" LOCALVERSION="$localversion" KBUILD_BUILD_USER=rpi-kernel KBUILD_BUILD_HOST=github Image modules
+# CC from the environment lets CI put ccache in front (CC="ccache gcc"). The
+# fixed timestamp keeps init/version.c, and so ccache's hits, the same on a
+# rebuild of the same inputs.
+make -j"$(nproc)" CC="${CC:-gcc}" LOCALVERSION="$localversion" \
+    KBUILD_BUILD_USER=rpi-kernel KBUILD_BUILD_HOST=github \
+    KBUILD_BUILD_TIMESTAMP="${KBUILD_BUILD_TIMESTAMP:-$(date -u -d @"$(stat -c %Y Makefile)")}" \
+    Image modules
 echo "::endgroup::"
 
 echo "::group::package"
@@ -84,7 +90,7 @@ debian-version: $version
 source: $pool/linux_${version}.dsc
 config: linux-image-${stock_release} ${version}, CONFIG_ARM64_VA_BITS_48=y
 INFO
-tar -C "$out/stage" -czf "$out/rpi-kernel-va48.tar.gz" boot usr
+tar -C "$out/stage" --owner=0 --group=0 --numeric-owner -czf "$out/rpi-kernel-va48.tar.gz" boot usr
 (cd "$out" && sha256sum rpi-kernel-va48.tar.gz > rpi-kernel-va48.tar.gz.sha256)
 echo "$release" > "$out/kernelrelease"
 echo "::endgroup::"

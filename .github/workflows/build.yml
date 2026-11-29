@@ -1,12 +1,25 @@
 # Builds the kernel named in kernel-version (Renovate keeps it current) with
 # 48-bit virtual addresses and publishes it as a release.
 #
-# - pull_request (Renovate's bump, or a change to the build): builds it, as
-#   the PR's check; no release.
-# - push to main: builds it and releases it, unless that version already has
-#   a release (a change to the scripts alone doesn't replace one).
+# Every step is a mise task (mise.toml), so a local `mise run build` is CI's
+# build. A kernel build takes long, so each distinct build happens once. Its
+# key (mise run build-key) hashes what decides the output: the version, the
+# build scripts and the build image.
+#
+# - pull_request: builds the key as the PR's check and uploads the result as
+#   the artifact kernel-<key>. Skips the build when a release or an artifact
+#   already carries that key (a re-run, or a change that doesn't touch the
+#   build, like an Actions bump).
+# - push to main: releases the version if it has no release yet, from the
+#   PR's artifact for the key; only without one (a direct push, an expired
+#   artifact) does main build itself. A release whose key differs from
+#   main's (the build changed) takes the PR's artifact if there is one;
+#   main never rebuilds a released version.
 # - workflow_dispatch: builds a given version (default: kernel-version) and
 #   releases it, replacing an existing release of it.
+#
+# ccache keeps the object files of earlier builds: main's cache is readable
+# from every PR, and a PR reuses its own across re-runs and rebases.
 name: build
 on:
   push:
@@ -21,9 +34,15 @@ on:
         required: false
 permissions:
   contents: write
+  actions: read
 concurrency:
   group: build-${{ github.ref }}-${{ inputs.version }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  # The build runs in Raspberry Pi OS's own base: Debian bookworm, gcc-12 and
+  # binutils 2.40, the toolchain its kernel packages are built with. Part of
+  # the build key.
+  BUILD_IMAGE: debian:bookworm
 jobs:
   build:
     # Native arm64: no cross compiler, and the same architecture as the Pis.
@@ -33,46 +52,64 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - name: Version
-        id: v
-        run: |
-          v="${{ inputs.version }}"
-          # kernel-version carries the epoch (1:); the archive's file names don't.
-          [ -n "$v" ] || v=$(grep -v '^#' kernel-version | sed 's/^[0-9]*://' | head -1)
-          # Git tags can't carry the Debian version's '+' everywhere it's used:
-          # 6.12.115-1+rpt1 -> v6.12.115-1-rpt1.
-          tag="v$(printf '%s' "$v" | tr '+' '-')"
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          release=false
-          case "${{ github.event_name }}" in
-            workflow_dispatch) release=true ;;
-            push) gh release view "$tag" >/dev/null 2>&1 || release=true ;;
-          esac
-          build=true
-          [ "${{ github.event_name }}" = push ] && [ "$release" = false ] && build=false
-          echo "release=$release" >> "$GITHUB_OUTPUT"
-          echo "build=$build" >> "$GITHUB_OUTPUT"
-          echo "version $v, tag $tag, build $build, release $release"
-      - name: Build dependencies
-        if: steps.v.outputs.build == 'true'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential bc bison flex libssl-dev \
-            libelf-dev dwarves cpio kmod dpkg-dev xz-utils zstd rsync python3 quilt
+      - uses: jdx/mise-action@v2
+
+      - name: Plan
+        id: plan
+        run: mise run plan "${{ github.event_name }}" "${{ inputs.version }}"
+
+      # One cache per run, restored from the same key's newest or, for a new
+      # key, the newest of any: a new kernel version still shares most
+      # object files.
+      - name: Restore ccache
+        if: steps.plan.outputs.build == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-${{ env.BUILD_IMAGE }}-${{ steps.plan.outputs.key }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ env.BUILD_IMAGE }}-${{ steps.plan.outputs.key }}-
+            ccache-${{ env.BUILD_IMAGE }}-
+            ccache-
+
       - name: Build
-        if: steps.v.outputs.build == 'true'
-        run: scripts/build.sh "${{ steps.v.outputs.version }}"
+        id: build
+        if: steps.plan.outputs.build == 'true'
+        run: mise run build "${{ steps.plan.outputs.version }}"
+
+      # After a build that ran to the end, passed or failed. Not after a
+      # cancelled one: its nearly empty cache would be the newest match for
+      # the next run's restore keys and shadow the full one.
+      - name: Save ccache
+        if: always() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure')
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-${{ env.BUILD_IMAGE }}-${{ steps.plan.outputs.key }}-${{ github.run_id }}
+
+      - name: Upload the build
+        if: steps.plan.outputs.build == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-${{ steps.plan.outputs.key }}
+          path: |
+            out/rpi-kernel-va48.tar.gz
+            out/rpi-kernel-va48.tar.gz.sha256
+            out/kernelrelease
+            out/build-key
+            out/stage/boot/BUILD-INFO
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Reuse the PR's build
+        if: steps.plan.outputs.reuse == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: kernel-${{ steps.plan.outputs.key }}
+          run-id: ${{ steps.plan.outputs.artifact_run }}
+          github-token: ${{ github.token }}
+          path: out
+
       - name: Release
-        if: steps.v.outputs.release == 'true'
-        run: |
-          rel=$(cat out/kernelrelease)
-          notes=$(printf 'Raspberry Pi OS kernel `%s` (Debian `%s`), the stock `rpi-v8` config with `CONFIG_ARM64_VA_BITS_48=y`.\n\n```\n%s\n```\n\nSource: Raspberry Pi'"'"'s Debian source package, [linux_%s.dsc](http://archive.raspberrypi.com/debian/pool/main/l/linux/linux_%s.dsc), unchanged.' \
-            "$rel" "${{ steps.v.outputs.version }}" "$(cat out/stage/boot/BUILD-INFO)" "${{ steps.v.outputs.version }}" "${{ steps.v.outputs.version }}")
-          if gh release view "${{ steps.v.outputs.tag }}" >/dev/null 2>&1; then
-            gh release upload "${{ steps.v.outputs.tag }}" out/*.tar.gz out/*.sha256 --clobber
-            gh release edit "${{ steps.v.outputs.tag }}" --notes "$notes"
-          else
-            gh release create "${{ steps.v.outputs.tag }}" out/*.tar.gz out/*.sha256 \
-              --title "${{ steps.v.outputs.version }} (va48)" --notes "$notes"
-          fi
+        if: steps.plan.outputs.release == 'true'
+        run: mise run release "${{ steps.plan.outputs.version }}"

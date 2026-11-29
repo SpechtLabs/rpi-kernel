@@ -1,0 +1,34 @@
+# Every build and CI step is a task here; CI only runs `mise run <task>`
+# (plus GitHub's own cache and artifact actions).
+
+[tools]
+shellcheck = "0.11.0"
+actionlint = "1.7.12"
+
+[tasks.lint]
+description = "shellcheck the scripts, actionlint the workflows (with shellcheck on their run: blocks)"
+run = ["shellcheck scripts/*.sh", "actionlint"]
+
+[tasks.build]
+description = "Build the kernel in debian:bookworm via Docker, like CI (arm64 host): mise run build [version]"
+run = "scripts/docker-build.sh"
+
+[tasks.build-key]
+description = "Print the build key of a version (default: kernel-version)"
+run = "scripts/build-key.sh"
+
+[tasks.version]
+description = "Print the Debian version kernel-version names"
+run = "scripts/version.sh"
+
+[tasks.latest]
+description = "Print the newest rpi-v8 kernel in Raspberry Pi OS's archive"
+run = "scripts/latest.sh"
+
+[tasks.plan]
+description = "CI: decide what to build, reuse and release: mise run plan <event> [version]"
+run = "scripts/plan.sh"
+
+[tasks.release]
+description = "CI: publish out/ as the version's release: mise run release [version]"
+run = "scripts/release.sh"
