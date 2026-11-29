@@ -1,12 +1,22 @@
 # Builds the kernel named in kernel-version (Renovate keeps it current) with
 # 48-bit virtual addresses and publishes it as a release.
 #
-# - pull_request (Renovate's bump, or a change to the build): builds it, as
-#   the PR's check; no release.
-# - push to main: builds it and releases it, unless that version already has
-#   a release (a change to the scripts alone doesn't replace one).
+# A kernel build takes long, so each distinct build happens once. Its key
+# (scripts/build-key.sh) hashes what decides the output: the version,
+# scripts/build.sh and the runner image.
+#
+# - pull_request: builds the key as the PR's check and uploads the result as
+#   the artifact kernel-<key>. Skips the build when a release already carries
+#   that key (a change that doesn't touch the build, like an Actions bump).
+# - push to main: releases the version unless it already has a release (a
+#   release is never replaced by a push). The PR's artifact for the key is
+#   what gets released; only without one (a direct push, an expired
+#   artifact) does main build itself.
 # - workflow_dispatch: builds a given version (default: kernel-version) and
 #   releases it, replacing an existing release of it.
+#
+# ccache keeps the object files of earlier builds: main's cache is readable
+# from every PR, and a PR reuses its own across re-runs and rebases.
 name: build
 on:
   push:
@@ -21,9 +31,12 @@ on:
         required: false
 permissions:
   contents: write
+  actions: read
 concurrency:
   group: build-${{ github.ref }}-${{ inputs.version }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  RUNNER_IMAGE: ubuntu-24.04-arm
 jobs:
   build:
     # Native arm64: no cross compiler, and the same architecture as the Pis.
@@ -31,48 +44,134 @@ jobs:
     timeout-minutes: 300
     env:
       GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
-      - name: Version
-        id: v
+
+      - name: Plan
+        id: plan
         run: |
           v="${{ inputs.version }}"
           # kernel-version carries the epoch (1:); the archive's file names don't.
           [ -n "$v" ] || v=$(grep -v '^#' kernel-version | sed 's/^[0-9]*://' | head -1)
-          # Git tags can't carry the Debian version's '+' everywhere it's used:
-          # 6.12.115-1+rpt1 -> v6.12.115-1-rpt1.
+          # 6.12.115-1+rpt1 -> v6.12.115-1-rpt1: no '+' in tags and URLs.
           tag="v$(printf '%s' "$v" | tr '+' '-')"
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          release=false
+          key=$(scripts/build-key.sh "$v")
+          released=false; released_key=
+          if gh release view "$tag" >/dev/null 2>&1; then
+            released=true
+            released_key=$(gh release download "$tag" -p build-key -O - 2>/dev/null || true)
+          fi
+          artifact_run=$(gh api "repos/$REPO/actions/artifacts?name=kernel-$key&per_page=10" \
+            -q '[.artifacts[] | select(.expired == false)][0].workflow_run.id // empty' || true)
+
+          build=false release=false reuse=false
           case "${{ github.event_name }}" in
-            workflow_dispatch) release=true ;;
-            push) gh release view "$tag" >/dev/null 2>&1 || release=true ;;
+            pull_request)
+              [ "$released_key" = "$key" ] || build=true ;;
+            push)
+              if [ "$released" = false ]; then
+                release=true
+                if [ -n "$artifact_run" ]; then reuse=true; else build=true; fi
+              fi ;;
+            workflow_dispatch)
+              build=true; release=true ;;
           esac
-          build=true
-          [ "${{ github.event_name }}" = push ] && [ "$release" = false ] && build=false
-          echo "release=$release" >> "$GITHUB_OUTPUT"
-          echo "build=$build" >> "$GITHUB_OUTPUT"
-          echo "version $v, tag $tag, build $build, release $release"
+          {
+            echo "version=$v"; echo "tag=$tag"; echo "key=$key"
+            echo "build=$build"; echo "release=$release"; echo "reuse=$reuse"
+            echo "artifact_run=$artifact_run"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### $v ($tag)"
+            echo "| | |"; echo "|---|---|"
+            echo "| build key | \`$key\` |"
+            echo "| released | $released (key \`${released_key:-none}\`) |"
+            echo "| artifact for the key | ${artifact_run:-none} |"
+            echo "| plan | build $build, reuse $reuse, release $release |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "version $v tag $tag key $key: build $build reuse $reuse release $release"
+
       - name: Build dependencies
-        if: steps.v.outputs.build == 'true'
+        if: steps.plan.outputs.build == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential bc bison flex libssl-dev \
-            libelf-dev dwarves cpio kmod dpkg-dev xz-utils zstd rsync python3 quilt
+            libelf-dev dwarves cpio kmod dpkg-dev xz-utils zstd rsync python3 quilt ccache
+
+      # One cache per run, restored from the same key's newest or, for a new
+      # key, the newest of any: a new kernel version still shares most
+      # object files.
+      - name: Restore ccache
+        if: steps.plan.outputs.build == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-${{ env.RUNNER_IMAGE }}-${{ steps.plan.outputs.key }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ env.RUNNER_IMAGE }}-${{ steps.plan.outputs.key }}-
+            ccache-${{ env.RUNNER_IMAGE }}-
+
       - name: Build
-        if: steps.v.outputs.build == 'true'
-        run: scripts/build.sh "${{ steps.v.outputs.version }}"
-      - name: Release
-        if: steps.v.outputs.release == 'true'
+        if: steps.plan.outputs.build == 'true'
+        env:
+          CC: ccache gcc
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          # Paths under work/ hash relative, so another checkout still hits.
+          CCACHE_BASEDIR: ${{ github.workspace }}/work
+          CCACHE_COMPRESS: "1"
+          CCACHE_MAXSIZE: 3G
+          CCACHE_SLOPPINESS: time_macros
         run: |
+          ccache -z
+          scripts/build.sh "${{ steps.plan.outputs.version }}"
+          echo "${{ steps.plan.outputs.key }}" > out/build-key
+          { echo '```'; ccache -s; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Save ccache
+        if: always() && steps.plan.outputs.build == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-${{ env.RUNNER_IMAGE }}-${{ steps.plan.outputs.key }}-${{ github.run_id }}
+
+      - name: Upload the build
+        if: steps.plan.outputs.build == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-${{ steps.plan.outputs.key }}
+          path: |
+            out/rpi-kernel-va48.tar.gz
+            out/rpi-kernel-va48.tar.gz.sha256
+            out/kernelrelease
+            out/build-key
+            out/stage/boot/BUILD-INFO
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Reuse the PR's build
+        if: steps.plan.outputs.reuse == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: kernel-${{ steps.plan.outputs.key }}
+          run-id: ${{ steps.plan.outputs.artifact_run }}
+          github-token: ${{ github.token }}
+          path: out
+
+      - name: Release
+        if: steps.plan.outputs.release == 'true'
+        run: |
+          # The artifact keeps the files' paths below out/ (its common root).
+          info=$(cat out/stage/boot/BUILD-INFO)
           rel=$(cat out/kernelrelease)
-          notes=$(printf 'Raspberry Pi OS kernel `%s` (Debian `%s`), the stock `rpi-v8` config with `CONFIG_ARM64_VA_BITS_48=y`.\n\n```\n%s\n```\n\nSource: Raspberry Pi'"'"'s Debian source package, [linux_%s.dsc](http://archive.raspberrypi.com/debian/pool/main/l/linux/linux_%s.dsc), unchanged.' \
-            "$rel" "${{ steps.v.outputs.version }}" "$(cat out/stage/boot/BUILD-INFO)" "${{ steps.v.outputs.version }}" "${{ steps.v.outputs.version }}")
-          if gh release view "${{ steps.v.outputs.tag }}" >/dev/null 2>&1; then
-            gh release upload "${{ steps.v.outputs.tag }}" out/*.tar.gz out/*.sha256 --clobber
-            gh release edit "${{ steps.v.outputs.tag }}" --notes "$notes"
+          (cd out && sha256sum -c rpi-kernel-va48.tar.gz.sha256)
+          v="${{ steps.plan.outputs.version }}"
+          notes=$(printf 'Raspberry Pi OS kernel `%s` (Debian `%s`), the stock `rpi-v8` config with `CONFIG_ARM64_VA_BITS_48=y`.\n\n```\n%s\nbuild-key: %s\n```\n\nSource: Raspberry Pi'"'"'s Debian source package, [linux_%s.dsc](http://archive.raspberrypi.com/debian/pool/main/l/linux/linux_%s.dsc), unchanged.' \
+            "$rel" "$v" "$info" "${{ steps.plan.outputs.key }}" "$v" "$v")
+          assets="out/rpi-kernel-va48.tar.gz out/rpi-kernel-va48.tar.gz.sha256 out/build-key"
+          if gh release view "${{ steps.plan.outputs.tag }}" >/dev/null 2>&1; then
+            gh release upload "${{ steps.plan.outputs.tag }}" $assets --clobber
+            gh release edit "${{ steps.plan.outputs.tag }}" --notes "$notes"
           else
-            gh release create "${{ steps.v.outputs.tag }}" out/*.tar.gz out/*.sha256 \
-              --title "${{ steps.v.outputs.version }} (va48)" --notes "$notes"
+            gh release create "${{ steps.plan.outputs.tag }}" $assets --title "$v (va48)" --notes "$notes"
           fi

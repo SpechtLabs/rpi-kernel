@@ -48,6 +48,23 @@ config diff against stock.
 GitHub Actions builds it on a native arm64 runner
 ([`.github/workflows/build.yml`](.github/workflows/build.yml)).
 
+## CI
+
+A build takes long on a 4-core runner, so each distinct build runs once. Its key
+([`scripts/build-key.sh`](scripts/build-key.sh)) hashes what decides the output: the kernel
+version, `scripts/build.sh` and the runner image.
+
+| Event | What runs |
+|---|---|
+| pull request | builds the key as the PR's check and keeps the result as the artifact `kernel-<key>` (30 days); builds nothing when a release already carries the key (an Actions bump, a README change) |
+| push to `main` | releases the version if it has no release yet, from the PR's artifact for the key; builds only when there is none (a direct push, an expired artifact); never replaces a release |
+| manual run | builds a version and releases it, replacing an existing release |
+
+Each release carries its key as the asset `build-key`. ccache keeps object files between
+builds: a PR reuses its own across re-runs and rebases, and every PR can restore the newest
+cache `main` saved. GitHub scopes a PR's cache to that PR, so a new PR starts from `main`'s,
+which exists only once `main` itself has built.
+
 ## Staying current
 
 [`kernel-version`](kernel-version) names the kernel to build: the version of Raspberry Pi
