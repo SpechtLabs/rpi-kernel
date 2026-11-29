@@ -52,7 +52,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
 
       - name: Plan
         id: plan
@@ -89,7 +89,7 @@ jobs:
 
       - name: Upload the build
         if: steps.plan.outputs.build == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kernel-${{ steps.plan.outputs.key }}
           path: |
@@ -103,7 +103,7 @@ jobs:
 
       - name: Reuse the PR's build
         if: steps.plan.outputs.reuse == 'true'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: kernel-${{ steps.plan.outputs.key }}
           run-id: ${{ steps.plan.outputs.artifact_run }}
