@@ -57,7 +57,7 @@ version, `scripts/build.sh` and the runner image.
 | Event | What runs |
 |---|---|
 | pull request | builds the key as the PR's check and keeps the result as the artifact `kernel-<key>` (30 days); builds nothing when a release already carries the key (an Actions bump, a README change) |
-| push to `main` | releases the version if it has no release yet, from the PR's artifact for the key; builds only when there is none (a direct push, an expired artifact); never replaces a release |
+| push to `main` | releases the version if it has no release yet, from the PR's artifact for the key; builds only when there is none (a direct push, an expired artifact). A released version whose build changed takes the PR's artifact; `main` never rebuilds a released version |
 | manual run | builds a version and releases it, replacing an existing release |
 
 Each release carries its key as the asset `build-key`. ccache keeps object files between

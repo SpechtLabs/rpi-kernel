@@ -8,10 +8,11 @@
 # - pull_request: builds the key as the PR's check and uploads the result as
 #   the artifact kernel-<key>. Skips the build when a release already carries
 #   that key (a change that doesn't touch the build, like an Actions bump).
-# - push to main: releases the version unless it already has a release (a
-#   release is never replaced by a push). The PR's artifact for the key is
-#   what gets released; only without one (a direct push, an expired
-#   artifact) does main build itself.
+# - push to main: releases the version if it has no release yet, from the
+#   PR's artifact for the key; only without one (a direct push, an expired
+#   artifact) does main build itself. A release whose key differs from
+#   main's (the build changed) takes the PR's artifact if there is one;
+#   main never rebuilds a released version.
 # - workflow_dispatch: builds a given version (default: kernel-version) and
 #   releases it, replacing an existing release of it.
 #
@@ -73,6 +74,11 @@ jobs:
               if [ "$released" = false ]; then
                 release=true
                 if [ -n "$artifact_run" ]; then reuse=true; else build=true; fi
+              elif [ "$released_key" != "$key" ] && [ -n "$artifact_run" ]; then
+                # The build changed (scripts/build.sh, the runner) and its PR
+                # built this version: the release takes that build, so it
+                # always matches main. Without an artifact, nothing changes.
+                release=true; reuse=true
               fi ;;
             workflow_dispatch)
               build=true; release=true ;;
