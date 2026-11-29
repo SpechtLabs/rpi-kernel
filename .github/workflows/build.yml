@@ -63,7 +63,7 @@ jobs:
       # object files.
       - name: Restore ccache
         if: steps.plan.outputs.build == 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .ccache
           key: ccache-${{ env.BUILD_IMAGE }}-${{ steps.plan.outputs.key }}-${{ github.run_id }}
@@ -82,7 +82,7 @@ jobs:
       # the next run's restore keys and shadow the full one.
       - name: Save ccache
         if: always() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure')
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .ccache
           key: ccache-${{ env.BUILD_IMAGE }}-${{ steps.plan.outputs.key }}-${{ github.run_id }}
