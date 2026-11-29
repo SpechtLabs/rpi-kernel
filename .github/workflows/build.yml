@@ -73,11 +73,15 @@ jobs:
             ccache-
 
       - name: Build
+        id: build
         if: steps.plan.outputs.build == 'true'
         run: mise run build "${{ steps.plan.outputs.version }}"
 
+      # After a build that ran to the end, passed or failed. Not after a
+      # cancelled one: its nearly empty cache would be the newest match for
+      # the next run's restore keys and shadow the full one.
       - name: Save ccache
-        if: always() && steps.plan.outputs.build == 'true'
+        if: always() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure')
         uses: actions/cache/save@v4
         with:
           path: .ccache
