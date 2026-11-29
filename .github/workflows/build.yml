@@ -1,29 +1,29 @@
-# Builds the newest rpi-v8 kernel with 48-bit virtual addresses and publishes
-# it as a release, once per Debian version.
+# Builds the kernel named in kernel-version (Renovate keeps it current) with
+# 48-bit virtual addresses and publishes it as a release.
 #
-# - schedule: daily; builds and releases only a version without a release.
-# - workflow_dispatch: a given version (or the newest), released; an existing
-#   release of it is replaced.
-# - push / pull_request: builds the newest version to test the scripts, no
-#   release.
+# - pull_request (Renovate's bump, or a change to the build): builds it, as
+#   the PR's check; no release.
+# - push to main: builds it and releases it, unless that version already has
+#   a release (a change to the scripts alone doesn't replace one).
+# - workflow_dispatch: builds a given version (default: kernel-version) and
+#   releases it, replacing an existing release of it.
 name: build
 on:
-  schedule:
-    - cron: "17 4 * * *"
+  push:
+    branches: [main]
+    paths: [kernel-version, scripts/**, .github/workflows/build.yml]
+  pull_request:
+    paths: [kernel-version, scripts/**, .github/workflows/build.yml]
   workflow_dispatch:
     inputs:
       version:
-        description: "Debian version, e.g. 6.12.115-1+rpt1 (empty: the newest in the archive)"
+        description: "Debian version, e.g. 6.12.115-1+rpt1 (empty: kernel-version)"
         required: false
-  push:
-    branches: [main]
-    paths: [scripts/**, .github/workflows/build.yml]
-  pull_request:
 permissions:
   contents: write
 concurrency:
   group: build-${{ github.ref }}-${{ inputs.version }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   build:
     # Native arm64: no cross compiler, and the same architecture as the Pis.
@@ -37,7 +37,8 @@ jobs:
         id: v
         run: |
           v="${{ inputs.version }}"
-          [ -n "$v" ] || v=$(scripts/latest.sh)
+          # kernel-version carries the epoch (1:); the archive's file names don't.
+          [ -n "$v" ] || v=$(grep -v '^#' kernel-version | sed 's/^[0-9]*://' | head -1)
           # Git tags can't carry the Debian version's '+' everywhere it's used:
           # 6.12.115-1+rpt1 -> v6.12.115-1-rpt1.
           tag="v$(printf '%s' "$v" | tr '+' '-')"
@@ -46,10 +47,10 @@ jobs:
           release=false
           case "${{ github.event_name }}" in
             workflow_dispatch) release=true ;;
-            schedule) gh release view "$tag" >/dev/null 2>&1 || release=true ;;
+            push) gh release view "$tag" >/dev/null 2>&1 || release=true ;;
           esac
           build=true
-          [ "${{ github.event_name }}" = schedule ] && [ "$release" = false ] && build=false
+          [ "${{ github.event_name }}" = push ] && [ "$release" = false ] && build=false
           echo "release=$release" >> "$GITHUB_OUTPUT"
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "version $v, tag $tag, build $build, release $release"

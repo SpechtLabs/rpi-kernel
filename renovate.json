@@ -1,0 +1,41 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":semanticCommits",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "timezone": "Europe/Berlin",
+  "labels": ["dependencies"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The kernel to build (kernel-version): Raspberry Pi OS's linux-image-rpi-v8 metapackage",
+      "managerFilePatterns": ["/^kernel-version$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+) registryUrl=(?<registryUrl>\\S+)\\n(?<currentValue>\\S+)"
+      ],
+      "versioningTemplate": "deb"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "A new Raspberry Pi kernel: the PR builds it as its check, the merge to main builds and releases it, and homelab's Renovate picks up the release.",
+      "matchDepNames": ["linux-image-rpi-v8"],
+      "semanticCommitType": "feat",
+      "semanticCommitScope": "kernel",
+      "commitMessageTopic": "the rpi-v8 kernel",
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": false
+    },
+    {
+      "description": "GitHub Actions digests and minor versions",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["digest", "pin", "pinDigest", "patch", "minor"],
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": false
+    }
+  ]
+}

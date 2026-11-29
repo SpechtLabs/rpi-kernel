@@ -43,8 +43,17 @@ Debian-only certificate paths), and builds `Image` and the modules. The build lo
 config diff against stock.
 
 GitHub Actions builds it on a native arm64 runner
-([`.github/workflows/build.yml`](.github/workflows/build.yml)). A daily run checks
-[`scripts/latest.sh`](scripts/latest.sh) for a new kernel in the archive and releases it.
+([`.github/workflows/build.yml`](.github/workflows/build.yml)).
+
+## Staying current
+
+[`kernel-version`](kernel-version) names the kernel to build: the version of Raspberry Pi
+OS's `linux-image-rpi-v8` metapackage. Renovate watches that package in the archive (`deb`
+datasource) and opens a PR when it moves. The PR builds the new kernel as its check and
+Renovate merges it once that passes; the push to `main` builds it again and publishes the
+release. Consumers pin a release; [SpechtLabs/homelab](https://github.com/SpechtLabs/homelab)
+lets Renovate bump its pin (`rpi_kernel_va48_version`) and Buckle rolls it out.
+[`scripts/latest.sh`](scripts/latest.sh) prints the archive's newest version by hand.
 
 ## Licence
 
