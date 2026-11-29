@@ -1,0 +1,16 @@
+# shellcheck on scripts/, actionlint (with shellcheck on every run: block) on
+# the workflows. Cheap, so on every PR and push.
+name: lint
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - run: mise run lint

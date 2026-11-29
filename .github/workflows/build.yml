@@ -6,8 +6,9 @@
 # scripts/build.sh and the runner image.
 #
 # - pull_request: builds the key as the PR's check and uploads the result as
-#   the artifact kernel-<key>. Skips the build when a release already carries
-#   that key (a change that doesn't touch the build, like an Actions bump).
+#   the artifact kernel-<key>. Skips the build when a release or an artifact
+#   already carries that key (a re-run, or a change that doesn't touch the
+#   build, like an Actions bump).
 # - push to main: releases the version if it has no release yet, from the
 #   PR's artifact for the key; only without one (a direct push, an expired
 #   artifact) does main build itself. A release whose key differs from
@@ -72,7 +73,9 @@ jobs:
           build=false release=false reuse=false
           case "${{ github.event_name }}" in
             pull_request)
-              [ "$released_key" = "$key" ] || build=true ;;
+              # Built already: a release or an earlier run (a re-run, another
+              # push to the PR that doesn't touch the build) has the key.
+              [ "$released_key" = "$key" ] || [ -n "$artifact_run" ] || build=true ;;
             push)
               if [ "$released" = false ]; then
                 release=true
@@ -170,12 +173,14 @@ jobs:
           rel=$(cat out/kernelrelease)
           (cd out && sha256sum -c rpi-kernel-va48.tar.gz.sha256)
           v="${{ steps.plan.outputs.version }}"
+          # The backticks are Markdown in the release notes, not substitutions.
+          # shellcheck disable=SC2016
           notes=$(printf 'Raspberry Pi OS kernel `%s` (Debian `%s`), the stock `rpi-v8` config with `CONFIG_ARM64_VA_BITS_48=y`.\n\n```\n%s\nbuild-key: %s\n```\n\nSource: Raspberry Pi'"'"'s Debian source package, [linux_%s.dsc](http://archive.raspberrypi.com/debian/pool/main/l/linux/linux_%s.dsc), unchanged.' \
             "$rel" "$v" "$info" "${{ steps.plan.outputs.key }}" "$v" "$v")
-          assets="out/rpi-kernel-va48.tar.gz out/rpi-kernel-va48.tar.gz.sha256 out/build-key"
+          assets=(out/rpi-kernel-va48.tar.gz out/rpi-kernel-va48.tar.gz.sha256 out/build-key)
           if gh release view "${{ steps.plan.outputs.tag }}" >/dev/null 2>&1; then
-            gh release upload "${{ steps.plan.outputs.tag }}" $assets --clobber
+            gh release upload "${{ steps.plan.outputs.tag }}" "${assets[@]}" --clobber
             gh release edit "${{ steps.plan.outputs.tag }}" --notes "$notes"
           else
-            gh release create "${{ steps.plan.outputs.tag }}" $assets --title "$v (va48)" --notes "$notes"
+            gh release create "${{ steps.plan.outputs.tag }}" "${assets[@]}" --title "$v (va48)" --notes "$notes"
           fi

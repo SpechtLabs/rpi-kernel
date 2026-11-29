@@ -66,6 +66,10 @@ builds: a PR reuses its own across re-runs and rebases, and every PR can restore
 cache `main` saved. GitHub scopes a PR's cache to that PR, so a new PR starts from `main`'s,
 which exists only once `main` itself has built.
 
+`mise run lint` (shellcheck on `scripts/`, actionlint with shellcheck on every workflow `run:`
+block) runs on every PR and push ([`.github/workflows/lint.yml`](.github/workflows/lint.yml)),
+with the versions pinned in [`mise.toml`](mise.toml).
+
 ## Staying current
 
 [`kernel-version`](kernel-version) names the kernel to build: the version of Raspberry Pi

@@ -1,0 +1,14 @@
+[tools]
+shellcheck = "0.11.0"
+actionlint = "1.7.12"
+
+[tasks.lint]
+description = "shellcheck the scripts and actionlint the workflows (actionlint runs shellcheck on their run: blocks too)"
+run = [
+  "shellcheck scripts/*.sh",
+  "actionlint",
+]
+
+[tasks.build]
+description = "Build a kernel locally (arm64 Debian host): mise run build -- 6.12.115-1+rpt1"
+run = "scripts/build.sh"
