@@ -2,4 +2,4 @@
 # metapackage linux-image-rpi-v8 pins it (Debian version, with its epoch).
 # Renovate bumps it; the push to main builds and releases it.
 # renovate: datasource=deb depName=linux-image-rpi-v8 registryUrl=https://archive.raspberrypi.com/debian?suite=bookworm&components=main&binaryArch=arm64
-1:6.12.115-1+rpt1
+1:6.12.119-1+rpt1
